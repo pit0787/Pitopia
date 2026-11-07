@@ -68,7 +68,11 @@ Sensordaten – dafür das Spiel direkt im Handy-Browser öffnen (z. B. über Gi
 - **Start-Turbo:** „Kante“ kurz vor „Los!“ (nach der 1) drücken und halten. Zu früh gedrückt = Fehlstart.
 - **Windschatten:** Dicht hinter einem anderen Fahrer lädt sich eine Leiste – voll = Turbo.
   Zu nah dran verheddern sich aber die Kites.
-- **Wellen:** Wer über eine Welle fährt, springt gratis und extra hoch – ideal für Tricks.
+- **Schanzen:** Schwimmende Kicker mit gestreifter Fahrfläche. Wer drüberfährt, springt gratis ab;
+  wer oben auf der Schanze „Sprung“ drückt, bekommt einen Perfekten Kick (noch höher).
+- **Wellen:** Alle paar Sekunden taucht irgendwo vor dir eine Welle auf – jedes Mal mit anderer Größe,
+  Länge, Richtung und Geschwindigkeit – und läuft über die Strecke. Über den Kamm fahren gibt einen
+  kleinen Hüpfer; „Sprung“ kurz vor der Wellenspitze (bis ca. 3 m davor) gibt einen besonders hohen Sprung.
 - **Bojen-Tore (Boardercross):** Durch die orangen Tore fahren gibt Turbo und +8 Kraft.
 - **Felsen:** bremsen stark ab – drüberspringen ist erlaubt.
 - **Böen-Felder:** helle, gestreifte Flecken auf dem Wasser: Turbo und +12 Kraft.

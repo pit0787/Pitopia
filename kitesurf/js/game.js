@@ -264,6 +264,122 @@ let itemBoxes = [];
 let worldTime = 0;
 // Boardercross-Elemente der Strecke
 let ramps = [], gates = [], rocks = [], gusts = [], shortcuts = [];
+
+// Schanze: schwimmender Kicker mit Radius-Profil, gestreifter Fahrfläche, Seitenwänden und Rückwand
+const KICKER = { L: 11, W: 8, H: 2.8 };
+const kickerY = (t) => KICKER.H * Math.pow(t, 1.8);
+const kickerGeo = (() => {
+  const { L, W } = KICKER, n = 16, pos = [], col = [];
+  const top1 = new THREE.Color(0xff9f1c), top2 = new THREE.Color(0xffffff), side = new THREE.Color(0x2b3a55), back = new THREE.Color(0x3a4bd8);
+  const quad = (a, b, c, d, cc) => { pos.push(...a, ...b, ...c, ...a, ...c, ...d); for (let k = 0; k < 6; k++) col.push(cc.r, cc.g, cc.b); };
+  for (let i = 0; i < n; i++) {
+    const t0 = i / n, t1 = (i + 1) / n, z0 = -L / 2 + t0 * L, z1 = -L / 2 + t1 * L, y0 = kickerY(t0), y1 = kickerY(t1);
+    quad([-W / 2, y0, z0], [-W / 2, y1, z1], [W / 2, y1, z1], [W / 2, y0, z0], (i >> 1) % 2 ? top2 : top1);   // Fahrfläche
+    quad([-W / 2, -0.4, z0], [-W / 2, -0.4, z1], [-W / 2, y1, z1], [-W / 2, y0, z0], side);                   // Seiten
+    quad([W / 2, -0.4, z0], [W / 2, y0, z0], [W / 2, y1, z1], [W / 2, -0.4, z1], side);
+  }
+  quad([-W / 2, -0.4, L / 2], [-W / 2, KICKER.H, L / 2], [W / 2, KICKER.H, L / 2], [W / 2, -0.4, L / 2], back); // Rückwand
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
+})();
+const kickerMat = toonMat({ vertexColors: true, side: THREE.DoubleSide });
+
+// ===================================================================
+// Wellen: tauchen zufällig auf der Strecke auf (Ort, Richtung, Größe, Tempo jedes Mal anders),
+// laufen über das Wasser und dienen als Kicker
+// ===================================================================
+let waves = [], waveTimer = 4;
+const waveMat = toonMat({ vertexColors: true, side: THREE.DoubleSide });
+function buildWaveGeometry(L, sig, H) {
+  const nu = 26, nv = 16, pos = [], col = [], idx = [];
+  const deep = new THREE.Color(0x48c6d6), foam = new THREE.Color(0xffffff);
+  for (let i = 0; i <= nu; i++) {
+    const u = (i / nu - 0.5) * L, taper = Math.max(0, 1 - Math.pow(2 * u / L, 4));
+    for (let j = 0; j <= nv; j++) {
+      const v = (j / nv - 0.5) * 6 * sig, h = H * Math.exp(-((v / sig) ** 2)) * taper;
+      pos.push(u, h, v);
+      const c = deep.clone().lerp(foam, Math.max(0, (h / H - 0.62) / 0.38) ** 1.5);
+      col.push(c.r, c.g, c.b);
+    }
+  }
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+    const a = i * (nv + 1) + j, b = a + nv + 1;
+    idx.push(a, a + 1, b, a + 1, b + 1, b);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+function spawnWave() {
+  const ref = player && !player.finished ? player : riders.reduce((a, b) => (b.progress > a.progress ? b : a), riders[0]);
+  const i = Math.round(clamp(ref.idx + 45 + Math.random() * 75, START_IDX + 40, path.finishIdx - 25));
+  if (i <= ref.idx + 20) return;
+  const lat = (Math.random() * 2 - 1) * path.width * 0.25, p = trackPoint(i, lat);
+  // Ausbreitungsrichtung ungefähr entlang der Strecke (vor oder zurück), damit man über den Kamm fährt
+  const a = Math.atan2(path.tx[i], path.tz[i]) + (Math.random() * 2 - 1) * 0.9 + (Math.random() < 0.5 ? Math.PI : 0);
+  const w = {
+    x: p.x, z: p.z, nx: Math.sin(a), nz: Math.cos(a), ang: a,
+    L: 32 + Math.random() * 26, sig: 3.2 + Math.random() * 2.6, H: 1.1 + Math.random() * 1.8,
+    speed: 2.5 + Math.random() * 5.5, life: 0, max: 13 + Math.random() * 9, fade: 0,
+  };
+  w.mesh = new THREE.Mesh(buildWaveGeometry(w.L, w.sig, w.H), waveMat);
+  addOutline(w.mesh, OUTLINE_SCENE);
+  w.mesh.rotation.y = a + Math.PI / 2;            // lokale z-Achse = Ausbreitungsrichtung
+  w.mesh.position.set(w.x, -0.35, w.z);
+  world.add(w.mesh);
+  waves.push(w);
+}
+function updateWaves(dt, spawn) {
+  if (spawn) {
+    waveTimer -= dt;
+    if (waveTimer <= 0 && waves.length < 3) { spawnWave(); waveTimer = 5 + Math.random() * 9; }
+  }
+  for (let k = waves.length - 1; k >= 0; k--) {
+    const w = waves[k];
+    w.life += dt;
+    w.x += w.nx * w.speed * dt; w.z += w.nz * w.speed * dt;
+    w.fade = clamp(Math.min(w.life / 2, (w.max - w.life) / 2.5), 0, 1);
+    w.fade = w.fade * w.fade * (3 - 2 * w.fade);
+    w.mesh.position.set(w.x, -0.35, w.z);
+    w.mesh.scale.y = Math.max(0.001, w.fade);
+    // Gischt auf dem Kamm
+    if (w.fade > 0.6 && Math.random() < dt * 14) {
+      const u = (Math.random() - 0.5) * w.L * 0.8, ux = w.nz, uz = -w.nx;
+      emitSpray(w.x + ux * u, w.H * w.fade - 0.2, w.z + uz * u, w.nx * 2, 2 + Math.random() * 2, w.nz * 2, 0.6, 0.25 + Math.random() * 0.2);
+    }
+    if (w.life >= w.max) { world.remove(w.mesh); w.mesh.geometry.dispose(); waves.splice(k, 1); }
+  }
+}
+// Höhe der Wasseroberfläche unter dem Fahrer (Welle oder Schanze) + Infos für den Absprung
+function surfaceAt(r) {
+  let g = 0;
+  r.wv = null; r.onRamp = null;
+  for (const w of waves) {
+    const dx = r.x - w.x, dz = r.z - w.z, v = dx * w.nx + dz * w.nz, u = dx * w.nz - dz * w.nx;
+    if (Math.abs(v) > 3 * w.sig || Math.abs(u) > w.L / 2) continue;
+    const h = Math.max(0, w.H * w.fade * Math.exp(-((v / w.sig) ** 2)) * Math.max(0, 1 - Math.pow(2 * u / w.L, 4)) - 0.35);
+    if (h > g) {
+      g = h;
+      const dot = r.fx * w.nx + r.fz * w.nz;
+      r.wv = { w, v, h, dot, toCrest: Math.abs(dot) > 0.25 ? -v * Math.sign(dot) : null };
+    }
+  }
+  for (const f of ramps) {
+    if (Math.abs(f.idx - r.idx) > 10) continue;
+    const dx = r.x - f.x, dz = r.z - f.z, along = dx * f.tx + dz * f.tz, side = -dx * f.tz + dz * f.tx;
+    if (Math.abs(along) > f.len / 2 || Math.abs(side) > f.wide / 2) continue;
+    if (r.fx * f.tx + r.fz * f.tz < 0.3) continue;            // nur in Fahrtrichtung befahrbar
+    const frac = (along + f.len / 2) / f.len, h = kickerY(frac);
+    if (h >= g) { g = h; r.onRamp = { f, frac, top: KICKER.H }; r.wv = null; }
+  }
+  r.ground = g;
+  return g;
+}
 const SC_HALF = 9;         // halbe Breite einer Abkürzungs-Rinne
 function segInfo(x, z, s) {
   const vx = s.bx - s.ax, vz = s.bz - s.az;
@@ -546,6 +662,7 @@ function buildWorld(def) {
 
   // --- Boardercross-Elemente: Wellen, Bojen-Tore, Felsen, Böen-Felder
   ramps = []; gates = []; rocks = []; gusts = [];
+  waves = []; waveTimer = 3 + Math.random() * 4;
   const taken = [];
   for (let i = START_IDX + 110; i < path.finishIdx - 40; i += 250) taken.push({ i, lat: 0, r: W });   // Itembox-Reihen
   for (const s of shortcuts) taken.push({ i: s.entry, lat: 0, r: W }, { i: s.exit, lat: 0, r: W });
@@ -563,12 +680,17 @@ function buildWorld(def) {
       }
     }
   };
-  place(90, 170, 0.35, 8, 0.28, (f) => {          // Welle als Sprungschanze
-    f.len = 9; f.wide = 12; ramps.push(f);
+  place(90, 170, 0.35, 8, 0.28, (f) => {          // Sprungschanze (schwimmender Kicker)
+    f.len = KICKER.L; f.wide = KICKER.W; f.top = KICKER.H; ramps.push(f);
     const grp = new THREE.Group(); grp.position.set(f.x, 0, f.z); grp.rotation.y = f.h;
-    grp.add(ball(def.water[1], 1, 0, -0.2, 0, f.wide / 2, 1.9, f.len / 2));
-    grp.add(ball(0xffffff, 1, 0, 1.2, -0.4, f.wide / 2 * 0.85, 0.5, 1.3));
-    for (let k = -2; k <= 2; k++) grp.add(ball(0xffffff, 0.55, k * 2.4, 1.5, -1.2 + Math.abs(k) * 0.3));
+    grp.add(new THREE.Mesh(kickerGeo, kickerMat));
+    for (const sx of [-1, 1]) {
+      grp.add(ball(0xf4f6fa, 1, sx * (KICKER.W / 2 + 0.3), 0.1, 0, 0.6, 0.5, KICKER.L / 2));           // Schwimmer
+      const pole = new THREE.Mesh(GEO.cyl, toon(0xf4f6fa)); pole.scale.set(0.08, 2.4, 0.08);
+      pole.position.set(sx * (KICKER.W / 2 - 0.2), KICKER.H + 1.2, KICKER.L / 2 - 0.2); grp.add(pole);
+      const flag = ball(sx < 0 ? 0xff4f4f : 0xffd23f, 1, sx * (KICKER.W / 2 - 0.2), KICKER.H + 2.1, KICKER.L / 2 - 0.7, 0.06, 0.45, 0.55);
+      grp.add(flag);                                                                           // Wimpel
+    }
     batch.bake(grp);
   });
   place(180, 200, 0.4, 9, 0.25, (f) => {          // Bojen-Tor
@@ -994,7 +1116,7 @@ class Rider {
   }
   reset() {
     Object.assign(this, {
-      x: 0, z: 0, h: 0, y: 0, vy: 0, speed: 0, power: 100, exhausted: false, edging: false,
+      x: 0, z: 0, h: 0, y: 0, vy: 0, air: false, ground: 0, onRamp: null, rampPress: false, wv: null, prevWave: null, prevV: 0, speed: 0, power: 100, exhausted: false, edging: false,
       idx: 0, lat: 0, offTrack: false, progress: 0, rank: 1,
       boost: 0, slow: 0, inv: 0, shieldT: 0, crash: null, finished: false, finishTime: 0,
       item: null, itemCount: 0, roll: 0, rollItem: null,
@@ -1003,7 +1125,7 @@ class Rider {
       draft: 0, gustCd: 0, rampCd: 0, rockCd: 0, gateIdx: 0, sc: null, scOpen: false, spin: 0, spins: 0,
     });
   }
-  get airborne() { return this.y > 0.001 || this.vy > 0; }
+  get airborne() { return this.air; }
   get fx() { return Math.sin(this.h); }
   get fz() { return Math.cos(this.h); }
 }
@@ -1263,6 +1385,9 @@ function aiControl(r, dt) {
   let jump = false;
   if (!r.airborne) {
     if (r.power > 35 && !curvy && Math.random() < dt * ai.jumpRate) jump = true;
+    // Wellen und Schanzen: je nach Geschick im richtigen Moment abspringen
+    if (r.wv && r.wv.toCrest !== null && r.wv.toCrest > 0.3 && r.wv.toCrest < 2.8 && r.power >= JUMP_COST && Math.random() < dt * (3 + r.stats.skill * 2)) jump = true;
+    if (r.onRamp && r.onRamp.frac > 0.7 && Math.random() < dt * (2 + r.stats.skill * 2)) jump = true;
     for (const p of projectiles) {
       if (p.owner === r || p.type === 'seaweed') continue;
       const d = Math.hypot(p.x - r.x, p.z - r.z);
@@ -1411,7 +1536,7 @@ function respawn(r) {
   }
   const p = trackPoint(cp, best);
   r.x = p.x; r.z = p.z; r.h = p.h; r.idx = cp; r.lat = best;
-  r.speed = 0; r.y = 0; r.vy = 0; r.boost = 0; r.sc = null; r.ai.sc = null;
+  r.speed = 0; r.y = 0; r.vy = 0; r.air = false; r.boost = 0; r.sc = null; r.ai.sc = null;
 }
 
 function land(r) {
@@ -1434,6 +1559,7 @@ function land(r) {
   r.tricks = 0;
 }
 
+const MAX_VY = 36;          // höchstens ca. 20 m Sprunghöhe
 const SPIN_RATE = TAU / 0.9;     // eine volle Drehung in ~0,9 s bei vollem Einschlag
 const TRICK_NAMES = ['Kiteloop', 'Backroll', 'Frontroll', 'Railey', 'Handlepass', 'Megaloop'];
 
@@ -1449,7 +1575,8 @@ function physics(r, c, dt) {
     cr.t += dt;
     r.speed = Math.max(0, r.speed - (cr.type === 'slip' ? 22 : 45) * dt);
     r.x += r.fx * r.speed * dt; r.z += r.fz * r.speed * dt;
-    if (r.y > 0 || r.vy > 0) { r.vy -= GRAV * dt; r.y = Math.max(0, r.y + r.vy * dt); if (r.y === 0) r.vy = 0; }
+    const g = surfaceAt(r);
+    if (r.air) { r.vy -= GRAV * dt; r.y += r.vy * dt; if (r.y <= g) { r.y = g; r.vy = 0; r.air = false; } } else r.y = g;
     r.power = Math.min(100, r.power + POWER_REGEN * dt);
     if (cr.t >= cr.dur) {
       if (cr.type === 'tangle') respawn(r);
@@ -1474,9 +1601,24 @@ function physics(r, c, dt) {
   // Sprung / Trick
   if (c.jump) {
     if (!air) {
-      if (r.power >= JUMP_COST) {
-        r.power -= JUMP_COST; r.vy = r.jumpV * (edging ? 1.08 : 1); r.y = 0.01; r.tricks = 0; r.spin = 0; r.spins = 0;
-        burst(r.x, 0.3, r.z, 10, 6);
+      if (r.onRamp) {
+        // Auf der Schanze: Drücken im oberen Teil = Perfekter Kick an der Kante (kostet keine Kraft)
+        if (r.onRamp.frac > 0.55) r.rampPress = true;
+      } else if (r.power >= JUMP_COST) {
+        // Auf einer Welle: kurz vor der Spitze abspringen = besonders hoch
+        let fac = edging ? 1.08 : 1;
+        const wv = r.wv;
+        if (wv && wv.h > 0.3 && wv.toCrest !== null) {
+          if (wv.toCrest > 0 && wv.toCrest < 3.2) {
+            fac *= 1.32 + wv.h * 0.04;
+            if (r.isPlayer) { showMsg('Perfekter Absprung!', 1.1, 'Genau vor der Wellenspitze'); beep(520, 0.12); beep(1040, 0.25, 'triangle'); }
+          } else if (wv.toCrest > 0) {
+            fac *= 1.1;
+            if (r.isPlayer) showMsg('Wellen-Sprung', 0.8, 'Näher an der Spitze springen!');
+          }
+        }
+        r.power -= JUMP_COST; r.vy = Math.min(MAX_VY, r.jumpV * fac); r.air = true; r.tricks = 0; r.spin = 0; r.spins = 0;
+        burst(r.x, r.y + 0.3, r.z, 10, 6);
         if (r.isPlayer) beep(440, 0.15, 'triangle', 0.08, 300);
       } else if (r.isPlayer) showMsg('Zu wenig Kraft', 0.8);
     } else if (r.trickT <= 0) {
@@ -1513,16 +1655,35 @@ function physics(r, c, dt) {
   r.x += r.fx * r.speed * dt;
   r.z += r.fz * r.speed * dt;
 
-  // Flugphase
-  if (air) {
+  // Höhe: Boden ist Wasser, Welle oder Schanze
+  const g = surfaceAt(r);
+  if (r.air) {
     r.vy -= GRAV * dt;
     r.y += r.vy * dt;
     if (r.trickT > 0) {
       r.trickT -= dt;
       if (r.trickT <= 0) { r.trickT = 0; r.tricks++; }
     }
-    if (r.y <= 0) { r.y = 0; r.vy = 0; land(r); }
+    if (r.y <= g && r.vy <= 0) { r.y = g; r.vy = 0; r.air = false; land(r); }
+  } else {
+    const ramp = r.onRamp;
+    if (ramp && ramp.frac > 0.97) {
+      // Kante der Schanze erreicht: Absprung
+      const perfect = r.rampPress;
+      r.air = true; r.vy = Math.min(MAX_VY, r.jumpV * (perfect ? 1.4 : 1.18)); r.y = ramp.top;
+      r.tricks = 0; r.spin = 0; r.spins = 0; r.rampPress = false; r.onRamp = null;
+      burst(r.x, r.y, r.z, 16, 8);
+      if (r.isPlayer) {
+        if (perfect) { showMsg('Perfekter Kick!', 1, 'Jetzt Tricks!'); beep(520, 0.12); beep(1040, 0.3, 'triangle'); }
+        else { showMsg('Schanze!', 0.8, 'Tipp: oben auf der Schanze springen'); beep(380, 0.25, 'triangle', 0.08, 400); }
+      }
+    } else if (r.wv && r.prevWave === r.wv.w && Math.sign(r.wv.v) !== Math.sign(r.prevV) && r.wv.h > 0.6 && Math.abs(r.wv.dot) > 0.25) {
+      // Über die Wellenspitze gefahren ohne zu springen: kleiner Hüpfer (Kicker)
+      r.air = true; r.vy = 4 + r.wv.h * 2.2; r.tricks = 0; r.spin = 0; r.spins = 0;
+      burst(r.x, r.y, r.z, 8, 5);
+    } else r.y = g;
   }
+  r.prevWave = r.wv ? r.wv.w : null; r.prevV = r.wv ? r.wv.v : 0;
 }
 
 function locate(r, dt) {
@@ -1588,18 +1749,6 @@ function trackFeatures(r, dt) {
   r.rockCd = Math.max(0, r.rockCd - dt);
   if (r.crash || r.finished) return;
   const ground = !r.airborne;
-  if (ground && r.rampCd <= 0) {
-    for (const f of ramps) {
-      if (Math.abs(f.idx - r.idx) > 10) continue;
-      const dx = r.x - f.x, dz = r.z - f.z;
-      if (Math.abs(dx * f.tx + dz * f.tz) < f.len / 2 && Math.abs(-dx * f.tz + dz * f.tx) < f.wide / 2) {
-        r.vy = r.jumpV * 1.3; r.y = 0.01; r.tricks = 0; r.spin = 0; r.spins = 0; r.rampCd = 1;
-        burst(r.x, 0.5, r.z, 16, 8);
-        if (r.isPlayer) { showMsg('Welle!', 0.8, 'Jetzt Tricks!'); beep(380, 0.25, 'triangle', 0.08, 400); }
-        break;
-      }
-    }
-  }
   if (ground && r.gustCd <= 0) {
     for (const f of gusts) {
       if (Math.abs(f.idx - r.idx) > 8 || Math.hypot(r.x - f.x, r.z - f.z) > f.r) continue;
@@ -1774,7 +1923,7 @@ const tmpV = new THREE.Vector3(), kUp = new THREE.Vector3(), kFwd = new THREE.Ve
 function updateRiderVisual(r, dt, li) {
   const m = r.mesh;
   const wave = waveH(r.x, r.z, worldTime);
-  m.root.position.set(r.x, r.y + wave * 0.8, r.z);
+  m.root.position.set(r.x, r.y + wave * (r.ground > 0.05 || r.air ? 0.2 : 0.8), r.z);
   m.root.rotation.y = r.h + r.spin;
   m.root.visible = !(r.inv > 0 && Math.floor(r.inv * 10) % 2 === 0);
 
@@ -2038,6 +2187,7 @@ function simulate(dt) {
   updateSpray(dt);
   waterMat.uniforms.uTime.value = worldTime;
   updateAmbient(dt);
+  updateWaves(dt, racing);
 
   if (state === 'race' && player) {
     raceTime += dt;
@@ -2091,7 +2241,7 @@ function frame(now) {
     waterMat.uniforms.uTime.value = worldTime;
     updateAmbient(dt);
     input.jump = false; input.item = false;
-  } else if (state !== 'paused' && state !== 'results') {
+  } else if (state !== 'paused' && state !== 'results' && !debug.freeze) {
     simulate(dt);
   }
   if (state === 'menu') updateMenuCam(dt);
@@ -2358,13 +2508,13 @@ $('btn-res-again').addEventListener('click', () => (resultAction === 'cup' ? sta
 $('btn-res-menu').addEventListener('click', () => { cup = null; startMenuDemo(); show('menu-title'); });
 
 // Debug-/Testzugriff
-const debug = { autopilot: false, freeCam: false };
+const debug = { autopilot: false, freeCam: false, freeze: false };
 window.KiteKart = {
   debug,
   fastForward(sec) { if (state === 'countdown') state = 'race'; for (let t = 0; t < sec && (state === 'race' || state === 'finished'); t += 1 / 30) simulate(1 / 30); },
   get raceTime() { return raceTime; },
   get state() { return state; }, get riders() { return riders; }, get player() { return player; }, get path() { return path; }, startRace, startCup,
-  get cup() { return cup; }, tilt, camera, get features() { return { ramps, gates, rocks, gusts, shortcuts }; }, showResults, selectChar: (i) => { selChar = i; }, selectTrack: (i) => { selTrack = i; } };
+  get cup() { return cup; }, tilt, camera, get features() { return { ramps, gates, rocks, gusts, shortcuts, waves }; }, showResults, selectChar: (i) => { selChar = i; }, selectTrack: (i) => { selTrack = i; } };
 
 try { if (isTouch && localStorage.getItem('kk_tilt') === '1' && typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission !== 'function') enableTilt(); } catch (e) { /* egal */ }
 startMenuDemo();
