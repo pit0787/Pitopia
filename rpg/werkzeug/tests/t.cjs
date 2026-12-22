@@ -1,0 +1,5 @@
+const {chromium}=require('/opt/node22/lib/node_modules/playwright');
+exports.open=async(o={})=>{const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});const c=await b.newContext({viewport:{width:844,height:390},ignoreHTTPSErrors:true,...o});const p=await c.newPage();p.on('console',m=>{if(m.type()!=='log'||1)console.log('>',m.text().slice(0,300))});p.on('pageerror',e=>console.log('ERR',e.stack.slice(0,600)));await p.goto('http://localhost:8123/index.html');return{b,p,c}};
+exports.drv=p=>({run:(s,step=.033)=>p.evaluate(async([s,step])=>{__t.manual=1;for(let t=0;t<s;t+=step){__t.tick(step,false);await new Promise(r=>setTimeout(r,0));}},[s,step]),shot:async n=>{await p.evaluate(()=>__t.tick(.001,true));await p.screenshot({path:`/tmp/${n}.png`})},
+goto:(m,x,z,d='d')=>p.evaluate(async([m,x,z,d])=>{__t.gfx.fade=0;__t.flow.busy=0;await __t.World.load(m,x,z,d);__t.World.hudUpdate()},[m,x,z,d]),
+start:async(g='m')=>{await p.waitForSelector('.pick');await p.evaluate(g=>{__t.manual=1;document.querySelector('.pick').remove();__t.flow.auto=true;__t.begin(g)},g)}});

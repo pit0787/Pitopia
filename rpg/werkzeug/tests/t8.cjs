@@ -1,0 +1,4 @@
+const {open,drv}=require('./t.cjs');(async()=>{const {b,p}=await open({viewport:{width:640,height:300}});const d=drv(p);await d.start('m');await p.waitForFunction(()=>__t.EFK.efk.ready||__t.EFK.efk.fehler,null,{timeout:60000}).catch(()=>{});console.log(await p.evaluate(()=>[__t.EFK.efk.ready,String(__t.EFK.efk.fehler)]));
+await p.evaluate(()=>{const t=__t;t.flow.busy=0;t.flow.auto=false;t.S.flags={beyond:1,wake:1};t.battle([['wolf']],{bg:'wald',hooks:t.hooks})});await p.waitForTimeout(300);await d.run(2.5);await p.addStyleTag({content:'#ui{opacity:0!important}'});
+const L=(process.argv[2]||'').split(',');let i=0;for(const k of L){await p.evaluate(k=>{__t.EFK.stopAll();__t.EFK.play(k,0,1,1,{s:.5})},k);for(const t of [.2,.35,.5]){await d.run(t);await p.evaluate(()=>__t.tick(.001,true));await p.screenshot({path:`/tmp/e_${String(i++).padStart(2,'0')}.png`})}}
+await b.close()})().catch(e=>{console.log(e.stack);process.exit(1)})
